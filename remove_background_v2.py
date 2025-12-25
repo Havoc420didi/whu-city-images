@@ -109,18 +109,24 @@ def remove_surrounding_background(input_path, output_path, tolerance=20, target_
         else:
             # 找到面积最大的连通区域（索引0是背景，所以从1开始）
             max_area = 0
-            max_label = 1
-            
             for i in range(1, num_labels):
                 area = stats[i, cv2.CC_STAT_AREA]
                 if area > max_area:
                     max_area = area
-                    max_label = i
             
-            # 创建一个新的掩码，只保留最大的连通区域
-            new_mask = (labels == max_label).astype(np.uint8)
+            # 设置阈值，保留所有面积超过最大面积10%的连通区域
+            # 这样可以保留所有主要的有色块，同时去除小的噪点
+            threshold = max_area * 0.1
             
-            # 将非最大连通区域的alpha通道设为0（透明）
+            # 创建一个新的掩码，保留所有符合阈值条件的连通区域
+            new_mask = np.zeros_like(mask)
+            for i in range(1, num_labels):
+                area = stats[i, cv2.CC_STAT_AREA]
+                if area >= threshold:
+                    # 将符合条件的连通区域加入新掩码
+                    new_mask[labels == i] = 1
+            
+            # 将非保留连通区域的alpha通道设为0（透明）
             img_array[:, :, 3] = img_array[:, :, 3] * new_mask
             
             # 将numpy数组转换回PIL图片
