@@ -4,16 +4,68 @@ import os
 import glob
 import cv2
 
-def remove_surrounding_white_background(input_path, output_path, tolerance=20, target_size=None, dry_run=False):
+def detect_background_color(input_path, sample_size=10):
     """
-    去除图片的白色背景并转换为透明背景，同时将图片规范为统一大小
+    自动检测图片的背景颜色（黑色或白色）
+    
+    参数:
+    input_path: 输入图片路径
+    sample_size: 采样边缘的像素宽度，默认10像素
+    
+    返回:
+    'black' 或 'white'，表示检测到的背景颜色
+    """
+    try:
+        # 打开图片
+        img = Image.open(input_path)
+        img = img.convert('RGB')  # 转换为RGB模式，忽略alpha通道
+        
+        # 将图片转换为numpy数组
+        img_array = np.array(img)
+        height, width, _ = img_array.shape
+        
+        # 采样边缘像素：顶部、底部、左侧、右侧
+        # 顶部采样
+        top_samples = img_array[:sample_size, :, :]
+        # 底部采样
+        bottom_samples = img_array[-sample_size:, :, :]
+        # 左侧采样
+        left_samples = img_array[:, :sample_size, :]
+        # 右侧采样
+        right_samples = img_array[:, -sample_size:, :]
+        
+        # 将所有采样点展平为2D数组（所有像素 × 3）
+        top_flat = top_samples.reshape(-1, 3)
+        bottom_flat = bottom_samples.reshape(-1, 3)
+        left_flat = left_samples.reshape(-1, 3)
+        right_flat = right_samples.reshape(-1, 3)
+        
+        # 将所有采样点合并
+        edge_samples = np.concatenate([top_flat, bottom_flat, left_flat, right_flat])
+        
+        # 计算所有采样点的平均亮度（RGB三通道的平均值）
+        average_brightness = np.mean(edge_samples) / 255.0
+        
+        # 判断背景颜色：亮度大于0.5判断为白色，否则为黑色
+        if average_brightness > 0.5:
+            return 'white'
+        else:
+            return 'black'
+    except Exception as e:
+        print(f"检测背景色时出错: {str(e)}")
+        return 'white'  # 默认返回白色
+
+def remove_surrounding_background(input_path, output_path, tolerance=20, target_size=None, dry_run=False, background_color='white'):
+    """
+    去除图片的背景并转换为透明背景，同时将图片规范为统一大小
     
     参数:
     input_path: 输入图片路径
     output_path: 输出图片路径
-    tolerance: 白色的容忍度，数值越大，允许的非白色像素越多
+    tolerance: 背景色的容忍度，数值越大，允许的非背景色像素越多
     target_size: 目标尺寸 (width, height)，如果为None，则使用所有图片中的最大尺寸
     dry_run: 如果为True，不保存图片，只返回有色部分的尺寸
+    background_color: 要去除的背景颜色，可以是 'white' 或 'black'
     """
     try:
         # 打开图片
@@ -23,16 +75,25 @@ def remove_surrounding_white_background(input_path, output_path, tolerance=20, t
         # 将图片转换为numpy数组
         img_array = np.array(img)
         
-        # 定义白色背景的阈值范围
-        white_threshold = 255 - tolerance
-        lower_white = np.array([white_threshold, white_threshold, white_threshold, 255])  # 白色下限
-        upper_white = np.array([255, 255, 255, 255])  # 白色上限
+        # 根据参数选择要去除的背景颜色
+        if background_color.lower() == 'white':
+            # 定义白色背景的阈值范围
+            threshold = 255 - tolerance
+            lower_bound = np.array([threshold, threshold, threshold, 255])  # 白色下限
+            upper_bound = np.array([255, 255, 255, 255])  # 白色上限
+        elif background_color.lower() == 'black':
+            # 定义黑色背景的阈值范围
+            threshold = tolerance
+            lower_bound = np.array([0, 0, 0, 255])  # 黑色下限
+            upper_bound = np.array([threshold, threshold, threshold, 255])  # 黑色上限
+        else:
+            raise ValueError(f"不支持的背景颜色: {background_color}，请使用 'white' 或 'black'")
         
-        # 创建掩码，将白色背景部分设为True
-        white_mask = np.all((img_array >= lower_white) & (img_array <= upper_white), axis=-1)
+        # 创建掩码，将背景部分设为True
+        background_mask = np.all((img_array >= lower_bound) & (img_array <= upper_bound), axis=-1)
         
-        # 将白色背景部分的alpha通道设为0（透明）
-        img_array[white_mask, 3] = 0
+        # 将背景部分的alpha通道设为0（透明）
+        img_array[background_mask, 3] = 0
         
         # 去除离散的有色点（连通区域分析）
         # 创建二进制掩码：透明区域为0，不透明区域为1
@@ -88,7 +149,7 @@ def remove_surrounding_white_background(input_path, output_path, tolerance=20, t
             
             print(f"图片处理完成: {os.path.basename(input_path)}")
             print(f"  输出路径: {output_path}")
-            print(f"  白色背景已转换为透明")
+            print(f"  {background_color}色背景已转换为透明")
             print(f"  有色部分尺寸: {cropped_width}x{cropped_height}像素")
             return (cropped_width, cropped_height)
         
@@ -152,7 +213,7 @@ def remove_surrounding_white_background(input_path, output_path, tolerance=20, t
         
         print(f"图片处理完成: {os.path.basename(input_path)}")
         print(f"  输出路径: {output_path}")
-        print(f"  白色背景已转换为透明")
+        print(f"  {background_color}色背景已转换为透明")
         print(f"  有色部分尺寸: {cropped_width}x{cropped_height}像素")
         print(f"  规范后尺寸: {target_width}x{target_height}像素")
         return True
@@ -192,8 +253,12 @@ if __name__ == "__main__":
             # 构建临时输出路径（dry_run模式不会保存）
             output_path = os.path.join(output_dir, f"temp_{os.path.basename(input_path)}")
             
+            # 自动检测背景色
+            background_color = detect_background_color(input_path)
+            print(f"  {os.path.basename(input_path)}: 检测到背景色为 {background_color}")
+            
             # 以dry_run模式处理图片，获取有色部分尺寸
-            cropped_size = remove_surrounding_white_background(input_path, output_path, tolerance=20, dry_run=True)
+            cropped_size = remove_surrounding_background(input_path, output_path, tolerance=20, dry_run=True, background_color=background_color)
             if cropped_size:
                 cropped_width, cropped_height = cropped_size
                 cropped_sizes.append(cropped_size)
@@ -211,7 +276,7 @@ if __name__ == "__main__":
         
         # 第二步：根据平均宽高比和目标宽度计算统一的目标高度
         target_width = 512  # 固定目标宽度
-        target_height = int(target_width / average_aspect_ratio)  # 根据平均宽高比计算目标高度
+        target_height = 512 # int(target_width / average_aspect_ratio)  # 根据平均宽高比计算目标高度
         
         print(f"\n使用目标尺寸 {target_width}x{target_height} 处理所有图片...")
         
@@ -224,8 +289,12 @@ if __name__ == "__main__":
             # 构建输出路径
             output_path = os.path.join(output_dir, filename)
             
+            # 自动检测背景色
+            background_color = detect_background_color(input_path)
+            print(f"\n处理 {filename}: 检测到背景色为 {background_color}")
+            
             # 处理图片
-            if remove_surrounding_white_background(input_path, output_path, tolerance=20, target_size=(target_width, target_height)):
+            if remove_surrounding_background(input_path, output_path, tolerance=20, target_size=(target_width, target_height), background_color=background_color):
                 processed_count += 1
         
         print(f"\n处理完成！总共处理了 {processed_count} 个图片文件")
